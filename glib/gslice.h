@@ -89,10 +89,10 @@ gint64   g_slice_get_config	   (GSliceConfig ckey);
 GLIB_DEPRECATED_IN_2_34
 gint64*  g_slice_get_config_state  (GSliceConfig ckey, gint64 address, guint *n_values);
 
-#ifdef G_ENABLE_DEBUG
 GLIB_AVAILABLE_IN_ALL
 void     g_slice_debug_tree_statistics (void);
-#endif
+GLIB_AVAILABLE_IN_ALL
+void     g_slice_print_non_freed_entries (void);
 
 G_END_DECLS
 

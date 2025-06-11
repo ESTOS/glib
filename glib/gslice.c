@@ -275,6 +275,7 @@ static inline gsize allocator_get_magazine_threshold (Allocator *allocator,
                                                       guint      ix);
 
 /* --- g-slice memory checker --- */
+static int      smc_alloc_count = 0; //actually allocated mem-records
 static void     smc_notify_alloc  (void   *pointer,
                                    size_t  size);
 static int      smc_notify_free   (void   *pointer,
@@ -1479,6 +1480,7 @@ typedef size_t SmcVType;                /* value type */
 typedef struct {
   SmcKType key;
   SmcVType value;
+  void *calleraddress[20];
 } SmcEntry;
 static void             smc_tree_insert      (SmcKType  key,
                                               SmcVType  value);
@@ -1494,7 +1496,10 @@ smc_notify_alloc (void   *pointer,
 {
   size_t adress = (size_t) pointer;
   if (pointer)
+  {
     smc_tree_insert (adress, size);
+    smc_alloc_count ++;
+  }
 }
 
 #if 0
@@ -1517,6 +1522,7 @@ smc_notify_free (void   *pointer,
 
   if (!pointer)
     return 1; /* ignore */
+  smc_alloc_count --;
   found_one = smc_tree_lookup (adress, &real_size);
   if (!found_one)
     {
@@ -1626,6 +1632,17 @@ smc_tree_insert (SmcKType key,
     entry = smc_tree_branch_grow_L (&smc_tree_root[ix0][ix1], entry - smc_tree_root[ix0][ix1].entries);
   entry->key = key;
   entry->value = value;
+#ifdef G_OS_WIN32
+  {
+    void *stack[100];
+    USHORT frames = CaptureStackBackTrace(0, 100, stack, NULL);
+    for (USHORT i = 0; i < (sizeof(entry->calleraddress)/sizeof(entry->calleraddress[0])); i++) entry->calleraddress[i] = 0;
+    for (USHORT i = 0; i < frames; i++) {
+        // fprintf (stderr, "Frame %d: %p\n", i, stack[i]);
+        if (i < (sizeof(entry->calleraddress)/sizeof(entry->calleraddress[0]))) entry->calleraddress[i] = stack[i];
+    }
+  }
+#endif
   g_mutex_unlock (&smc_tree_mutex);
 }
 
@@ -1682,7 +1699,6 @@ smc_tree_remove (SmcKType key)
   return found_one;
 }
 
-#ifdef G_ENABLE_DEBUG
 void
 g_slice_debug_tree_statistics (void)
 {
@@ -1742,4 +1758,71 @@ g_slice_debug_tree_statistics (void)
    * GSlice: MemChecker: 4.965039 entries per branch, 1 minimum, 37 maximum
    */
 }
-#endif /* G_ENABLE_DEBUG */
+
+void
+g_slice_print_non_freed_entries (void)
+{
+  unsigned int i, j, k;
+  unsigned int total_entries = 0;
+  FILE *file;
+
+  g_mutex_lock(&smc_tree_mutex);
+
+  if (!smc_tree_root) {
+    fprintf(stderr, "GSlice: MemChecker: root=NULL, there are no entries\n");
+    fprintf(stderr, "GSlice: MemChecker: write to ..\\log\\memleak.txt\n");
+    fprintf(stderr, "GSlice: MemChecker: set G_SLICE=always-malloc,debug-blocks\n");
+    g_mutex_unlock(&smc_tree_mutex);
+    return;
+  }
+
+  file = fopen("..\\log\\memleak.txt", "w");
+
+  if (file == NULL) {
+    fprintf(stderr, "ERROR cannot open memleak.txt\n");
+    g_mutex_unlock(&smc_tree_mutex);
+    return;
+  }
+
+  fprintf (file, "GSlice: MemChecker: List of all not freed entries:\n");
+  fprintf (file, "GSlice: MemChecker: gdb info symbol address\n");
+  fprintf (file, "------------------------------------------------------------\n");
+  fprintf (file, "Count\tAddress\t\tSize (Bytes)\n");
+  fprintf (file, "------------------------------------------------------------\n");
+
+  for (i = 0; i < SMC_TRUNK_COUNT; i++) {
+    if (smc_tree_root[i]) {
+      for (j = 0; j < SMC_BRANCH_COUNT; j++) {
+        SmcBranch *branch = &smc_tree_root[i][j];
+        if (branch->n_entries > 0) {
+          for (k = 0; k < branch->n_entries; k++) {
+            SmcEntry *entry = &branch->entries[k];
+            fprintf (file, "%u\t%p\t%" G_GSIZE_FORMAT "\n", total_entries+1,(void *)entry->key, entry->value);
+#ifdef G_OS_WIN32            
+            for (int count = 0;
+              (count < (sizeof(entry->calleraddress)/sizeof(entry->calleraddress[0])) &&
+              (entry->calleraddress[count] != 0));
+              count++)
+            {
+              if (count == 0)
+              {
+                fprintf (file, "Count\tStack\n");
+              }
+              fprintf (file, "%d: %p\n", count, entry->calleraddress[count]);
+            }
+#endif
+            total_entries++;
+          }
+        }
+      }
+    }
+  }
+
+  fprintf (file, "------------------------------------------------------------\n");
+  fprintf (file, "GSlice: MemChecker: %u not freed entries\n", total_entries);
+  fprintf (file, "GSlice: smc_alloc_count: %u\n", smc_alloc_count);
+  fclose (file);
+
+  g_mutex_unlock(&smc_tree_mutex);
+}
+
