@@ -1769,9 +1769,6 @@ g_slice_print_non_freed_entries (void)
   g_mutex_lock(&smc_tree_mutex);
 
   if (!smc_tree_root) {
-    fprintf(stderr, "GSlice: MemChecker: root=NULL, there are no entries\n");
-    fprintf(stderr, "GSlice: MemChecker: write to ..\\log\\memleak.txt\n");
-    fprintf(stderr, "GSlice: MemChecker: set G_SLICE=always-malloc,debug-blocks\n");
     g_mutex_unlock(&smc_tree_mutex);
     return;
   }
